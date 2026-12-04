@@ -57,6 +57,7 @@ import com.banqiu.thirdparty123pan.ui.components.CloudError
 import com.banqiu.thirdparty123pan.ui.components.CloudLoading
 import com.banqiu.thirdparty123pan.ui.components.GlassCard
 import com.banqiu.thirdparty123pan.ui.components.GlassTopBar
+import com.banqiu.thirdparty123pan.ui.components.TransferMessageHost
 import com.banqiu.thirdparty123pan.ui.theme.CloudBlue
 import com.banqiu.thirdparty123pan.ui.theme.CloudError
 import com.banqiu.thirdparty123pan.ui.theme.ImageColor
@@ -77,6 +78,7 @@ fun AlbumScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val items = viewModel.visibleItems
     val context = LocalContext.current
+    TransferMessageHost(viewModel.downloadMessages)
 
     Column(Modifier.fillMaxSize()) {
         GlassTopBar(
@@ -176,9 +178,7 @@ fun AlbumScreen(
                         modifier = Modifier
                             .padding(10.dp)
                             .combinedClickable(onClick = {
-                                viewModel.downloadSelected { item, _ ->
-                                    viewModel.addDownload(item)
-                                }
+                                viewModel.downloadSelected()
                             })
                     ) {
                         Icon(Icons.Filled.Download, null, tint = CloudBlue, modifier = Modifier.size(22.dp))

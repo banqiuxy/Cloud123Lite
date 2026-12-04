@@ -26,6 +26,8 @@ interface FileRepository {
         limit: Int = 100
     ): List<FileItem>
 
+    suspend fun getFile(fileId: Long): FileItem
+
     suspend fun createFolder(parentId: Long, name: String)
     suspend fun rename(fileId: Long, newName: String)
     suspend fun move(fileIds: List<Long>, targetParentId: Long)

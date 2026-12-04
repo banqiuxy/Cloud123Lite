@@ -39,6 +39,7 @@ import com.banqiu.thirdparty123pan.ui.components.FileTypeIcon
 import com.banqiu.thirdparty123pan.ui.components.GlassButton
 import com.banqiu.thirdparty123pan.ui.components.GlassTopBar
 import com.banqiu.thirdparty123pan.ui.components.TextInputDialog
+import com.banqiu.thirdparty123pan.ui.components.TransferMessageHost
 import com.banqiu.thirdparty123pan.ui.theme.CloudBlue
 import com.banqiu.thirdparty123pan.ui.theme.CloudError
 import com.banqiu.thirdparty123pan.util.Formatters
@@ -64,7 +65,8 @@ fun FileDetailScreen(
 ) {
     val hazeState = remember { HazeState() }
     val context = LocalContext.current
-    val item = remember(fileId, name, size) {
+    TransferMessageHost(viewModel.downloadMessages)
+    val item = remember(fileId, name, size, parentId, isFolder, modTime) {
         FileItem(
             fileId = fileId,
             parentId = parentId,

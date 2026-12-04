@@ -7,8 +7,11 @@ import com.banqiu.thirdparty123pan.domain.model.FileItem
 import com.banqiu.thirdparty123pan.domain.repository.FileRepository
 import com.banqiu.thirdparty123pan.domain.repository.TransferRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -32,6 +35,9 @@ class AlbumViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(AlbumUiState())
     val uiState: StateFlow<AlbumUiState> = _uiState
+
+    private val _downloadMessages = Channel<String>(Channel.UNLIMITED)
+    val downloadMessages = _downloadMessages.receiveAsFlow()
 
     val visibleItems: List<FileItem>
         get() {
@@ -72,7 +78,18 @@ class AlbumViewModel @Inject constructor(
     }
 
     fun addDownload(item: FileItem) {
-        transferRepository.addDownload(item)
+        viewModelScope.launch {
+            try {
+                require(!item.isFolder) { "暂不支持文件夹下载，请进入文件夹后选择文件下载" }
+                // 入队不依赖元数据请求，执行失败会留在传输列表供查看和重试。
+                transferRepository.addDownload(item)
+                _downloadMessages.send("已加入下载队列：${item.name}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _downloadMessages.send("下载入队失败（${item.name}）：${e.message ?: "未知错误"}")
+            }
+        }
     }
 
     fun setShowImages(showImages: Boolean) {
@@ -104,9 +121,9 @@ class AlbumViewModel @Inject constructor(
     }
 
     /** 批量下载选中项 */
-    fun downloadSelected(onDownload: (FileItem, String) -> Unit) {
+    fun downloadSelected() {
         val state = _uiState.value
-        state.items.filter { it.fileId in state.selectedIds }.forEach { onDownload(it, it.name) }
+        state.items.filter { it.fileId in state.selectedIds }.forEach { addDownload(it) }
         exitSelection()
     }
 

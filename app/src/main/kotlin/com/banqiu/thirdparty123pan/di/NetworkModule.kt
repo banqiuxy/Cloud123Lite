@@ -61,7 +61,12 @@ object NetworkModule {
             .cookieJar(PersistentCookieJar(sessionManager))
             .addInterceptor(DomainFailoverInterceptor())
             .addInterceptor(AuthInterceptor(sessionManager))
-            .addInterceptor(logging)
+            .addInterceptor(WebTransferInterceptor())
+            // Web 请求 URL 包含动态签名，不能交给 BASIC 日志输出完整地址。
+            .addInterceptor { chain ->
+                if (chain.request().header("platform") == "web") chain.proceed(chain.request())
+                else logging.intercept(chain)
+            }
             .build()
     }
 
@@ -104,16 +109,17 @@ class AuthInterceptor(
     override fun intercept(chain: Interceptor.Chain): Response {
         val original = chain.request()
         val host = original.url.host
-        val isLoginDomain = host == "login.123pan.com"
+        val isWebRequest = host == "login.123pan.com" || original.header("platform") == "web"
 
         // Do not set Accept-Encoding manually. OkHttp only transparently decompresses gzip
         // responses when it owns header negotiation; otherwise Retrofit sees raw bytes.
         val builder = original.newBuilder()
             .header("content-type", "application/json")
 
-        if (isLoginDomain) {
+        if (isWebRequest) {
             builder.header("platform", "web")
             builder.header("app-version", "3")
+            builder.header("content-type", "application/json;charset=UTF-8")
         } else {
             builder.header("platform", "android")
             builder.header("devicename", "Xiaomi")
@@ -138,7 +144,7 @@ class AuthInterceptor(
         val deviceType = sessionManager.deviceType
         if (osVersion.isNotEmpty()) builder.header("osversion", osVersion)
         if (deviceType.isNotEmpty()) builder.header("devicetype", deviceType)
-        if (osVersion.isNotEmpty()) {
+        if (!isWebRequest && osVersion.isNotEmpty()) {
             builder.header("user-agent", "123pan/v2.4.0($osVersion;Xiaomi)")
         }
 

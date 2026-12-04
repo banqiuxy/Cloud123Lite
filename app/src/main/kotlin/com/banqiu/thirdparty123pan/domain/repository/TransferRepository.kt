@@ -6,7 +6,8 @@ import kotlinx.coroutines.flow.Flow
 
 interface TransferRepository {
     val tasks: Flow<List<TransferTask>>
-    fun addDownload(fileItem: FileItem)
+    /** 返回已持久化的任务 ID；读取设置或插入失败时向调用方抛出异常。 */
+    suspend fun addDownload(fileItem: FileItem): Long
     fun resolveConflict(id: Long, overwrite: Boolean, newName: String? = null)
     fun addUpload(localPath: String, remoteDirId: Long, name: String)
     fun pause(id: Long)

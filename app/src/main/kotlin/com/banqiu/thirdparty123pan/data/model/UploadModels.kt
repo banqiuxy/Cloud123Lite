@@ -25,10 +25,16 @@ data class UploadRequestData(
     @SerialName("Bucket") val bucket: String? = null,
     @SerialName("StorageNode") val storageNode: String? = null,
     @SerialName("Key") val key: String? = null,
-    @SerialName("UploadId") val uploadId: String? = null
+    @SerialName("UploadId") val uploadId: String? = null,
+    @SerialName("SliceSize") val rawSliceSize: JsonElement? = null,
+    @SerialName("UploadFileStatus") val rawUploadFileStatus: JsonElement? = null
 ) {
     val effectiveFileId: Long
         get() = if (fileId > 0L) fileId else info?.fileId ?: 0L
+    val sliceSize: Long?
+        get() = rawSliceSize.longValue()
+    val uploadFileStatus: Int?
+        get() = rawUploadFileStatus.longValue()?.takeIf { it in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong() }?.toInt()
 }
 
 @Serializable
@@ -52,7 +58,8 @@ data class S3PartData(
     /** 参考客户端实际读取 data.presignedUrls。 */
     @SerialName("presignedUrls") val presignedUrls: Map<String, String> = emptyMap(),
     /** 兼容部分服务端版本返回的 urls 字段。 */
-    @SerialName("urls") val urls: Map<String, String> = emptyMap()
+    @SerialName("urls") val urls: Map<String, String> = emptyMap(),
+    @SerialName("headers") val headers: Map<String, String> = emptyMap()
 ) {
     val allUrls: Map<String, String>
         get() = if (presignedUrls.isNotEmpty()) presignedUrls else urls
@@ -64,7 +71,7 @@ data class S3ListPartsRequest(
     @SerialName("bucket") val bucket: String,
     @SerialName("key") val key: String,
     @SerialName("uploadId") val uploadId: String,
-    @SerialName("storageNode") val storageNode: String
+    @SerialName("StorageNode") val storageNode: String
 )
 
 @Serializable
@@ -79,17 +86,26 @@ data class S3ListPartsData(
 
 @Serializable
 data class S3PartInfo(
-    // 服务端不同节点可能返回数字或数字字符串，使用 JsonElement 兼容两种格式。
+    // 兼容数字和数字字符串；缺失 Size/ETag 的分片不能用于续传或确认。
     @SerialName("PartNumber") val rawPartNumber: JsonElement? = null,
-    @SerialName("partNumber") val rawLowerPartNumber: JsonElement? = null
+    @SerialName("partNumber") val rawLowerPartNumber: JsonElement? = null,
+    @SerialName("Size") val rawSize: JsonElement? = null,
+    @SerialName("size") val rawLowerSize: JsonElement? = null,
+    @SerialName("ETag") val etag: String? = null,
+    @SerialName("etag") val lowerEtag: String? = null
 ) {
     val partNumber: Int
-        get() = parsePartNumber(rawPartNumber ?: rawLowerPartNumber)
-
-    private fun parsePartNumber(value: JsonElement?): Int = runCatching {
-        value?.jsonPrimitive?.content?.toInt() ?: 0
-    }.getOrDefault(0)
+        get() = (rawPartNumber ?: rawLowerPartNumber).longValue()
+            ?.takeIf { it in 1L..Int.MAX_VALUE.toLong() }?.toInt() ?: 0
+    val size: Long?
+        get() = (rawSize ?: rawLowerSize).longValue()
+    val effectiveEtag: String?
+        get() = etag ?: lowerEtag
 }
+
+private fun JsonElement?.longValue(): Long? = runCatching {
+    this?.jsonPrimitive?.content?.toLongOrNull()
+}.getOrNull()
 
 // ---------- 上传完成确认 ----------
 @Serializable
@@ -97,13 +113,14 @@ data class UploadCompleteRequest(
     @SerialName("fileId") val fileId: Long
 )
 
-// ---------- 新版 v2 上传完成（2026-08 实测：旧版 upload_complete 已废弃，仍返回 code 0 但不再落地文件） ----------
+// ---------- 官网 Web v2 上传完成 ----------
 // 还原自官方 Web 客户端（yun.123pan.cn）上传引擎：
 //   complete:    file/upload_complete/v2  （POST，body 为下方完整字段）
 //   completePoll: file/upload_complete/result（GET，参数同 v2 body）
 @Serializable
 data class UploadCompleteV2Request(
-    @SerialName("fileId") val fileId: Long,
+    // 官网无初始化 ID 时不发送此字段，由上传会话定位；不能用虚构的 0 代替。
+    @SerialName("fileId") val fileId: Long?,
     @SerialName("bucket") val bucket: String,
     @SerialName("fileSize") val fileSize: Long,
     @SerialName("key") val key: String,
@@ -123,11 +140,11 @@ data class UploadCompleteV2Data(
 
 @Serializable
 data class UploadFileInfoV2(
-    // 云盘中的真实 FileId。upload_request 返回的 FileId 仅为会话占位 ID（数量级差异巨大）。
+    // 完成响应中的云端文件 ID。
     @SerialName("FileId") val fileId: Long = 0,
     @SerialName("FileName") val fileName: String? = null,
     @SerialName("Type") val type: Int = 0,
-    @SerialName("Size") val size: Long = 0,
+    @SerialName("Size") val size: Long? = null,
     @SerialName("Etag") val etag: String? = null,
     @SerialName("ParentFileId") val parentFileId: Long = 0
 )

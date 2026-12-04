@@ -19,6 +19,8 @@
     <application
         android:name=".CloudApp"
         android:allowBackup="true"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
@@ -50,6 +52,13 @@
         <activity
             android:name=".ui.activities.ShareListActivity"
             android:exported="false" />
+
+        <!-- 传输前台服务：上传/下载进行时提升进程优先级，避免退到后台被回收。
+             dataSync 类型对应上面已声明的 FOREGROUND_SERVICE_DATA_SYNC 权限。 -->
+        <service
+            android:name=".data.transfer.TransferForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <!-- Hilt + WorkManager 配置：移除默认初始化，使用 HiltWorkerFactory -->
         <provider

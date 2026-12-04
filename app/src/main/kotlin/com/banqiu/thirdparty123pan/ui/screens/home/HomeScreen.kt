@@ -8,7 +8,6 @@ import com.banqiu.thirdparty123pan.ui.components.AppDropdownMenu
 import com.banqiu.thirdparty123pan.ui.components.AppOutlinedTextField
 import com.banqiu.thirdparty123pan.ui.components.AppIconButton
 import android.net.Uri
-import android.os.Environment
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -85,11 +84,11 @@ import com.banqiu.thirdparty123pan.ui.components.GlassCard
 import com.banqiu.thirdparty123pan.ui.components.GlassFab
 import com.banqiu.thirdparty123pan.ui.components.GlassTopBar
 import com.banqiu.thirdparty123pan.ui.components.TextInputDialog
+import com.banqiu.thirdparty123pan.ui.components.TransferMessageHost
 import com.banqiu.thirdparty123pan.ui.theme.CloudBlue
 import com.banqiu.thirdparty123pan.ui.theme.CloudError
 import dev.chrisbanes.haze.HazeState
-import java.io.File
-import java.io.FileOutputStream
+
 import kotlinx.coroutines.launch
 
 /**
@@ -116,6 +115,7 @@ fun HomeScreen(
     val files = viewModel.filteredFiles
     val context = LocalContext.current
     val listState = rememberLazyListState()
+    TransferMessageHost(viewModel.downloadMessages)
 
     // 对话框状态
     var showNewFolderDialog by remember { mutableStateOf(false) }
@@ -179,7 +179,7 @@ fun HomeScreen(
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) {
-            viewModel.upload(copyUriToCache(context, uri), queryDisplayName(context, uri))
+            viewModel.uploadFromUri(uri)
         }
     }
 
@@ -324,6 +324,22 @@ fun HomeScreen(
                             }
                         }
                     }
+                }
+            }
+
+            // busyMessage 以前只写不读，长耗时操作看起来像卡死；这里补上可见进度反馈。
+            state.busyMessage?.let { message ->
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 8.dp)
+                        .glassSurface(RoundedCornerShape(20.dp), MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    AppCircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Text(message, style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
@@ -800,34 +816,5 @@ private fun FabMenuItem(
     }
 }
 
-// ==================== 工具函数 ====================
-
-
-
-fun copyUriToCache(context: android.content.Context, uri: Uri): String {
-    val cacheDir = File(context.cacheDir, "uploads")
-    if (!cacheDir.exists()) cacheDir.mkdirs()
-    val displayName = queryDisplayName(context, uri)
-    val dest = File(cacheDir, displayName)
-    try {
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            FileOutputStream(dest).use { output -> input.copyTo(output) }
-        }
-    } catch (e: Exception) {
-        // 复制失败则直接引用原 uri（如 content:// 无法转为 File 时任务会失败）
-    }
-    return dest.absolutePath
-}
-
-fun queryDisplayName(context: android.content.Context, uri: Uri): String {
-    var name = uri.lastPathSegment ?: "upload_${System.currentTimeMillis()}"
-    runCatching {
-        context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-            val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-            if (idx >= 0 && cursor.moveToFirst()) {
-                cursor.getString(idx)?.let { name = it }
-            }
-        }
-    }
-    return name
-}
+// 上传文件的 content:// 读取与缓存已移到 util/UploadCache（后台线程 + 自动清理），
+// UI 层不再做文件 IO。

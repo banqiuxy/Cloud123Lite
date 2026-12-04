@@ -12,6 +12,8 @@ import com.banqiu.thirdparty123pan.domain.repository.FileOrderBy
 import com.banqiu.thirdparty123pan.domain.repository.FileOrderDirection
 import com.banqiu.thirdparty123pan.domain.repository.FileRepository
 import okhttp3.OkHttpClient
+import retrofit2.HttpException
+import java.io.IOException
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import javax.inject.Inject
@@ -43,6 +45,15 @@ class FileRepositoryImpl @Inject constructor(
         )
         val data = check(resp) ?: return emptyList()
         return data.infoList.map { FileItem.fromRemote(it) }
+    }
+
+    override suspend fun getFile(fileId: Long): FileItem {
+        val response = transferApiCall("获取文件信息") { api.fileInfo(FileInfoRequest(listOf(FileIdLower(fileId)))) }
+        if (!response.isSuccess) throw ApiException(response.code,
+            "获取文件信息失败（业务码 ${response.code}），请刷新文件列表或重新登录后重试")
+        val remote = response.data?.files?.firstOrNull { it.fileId == fileId }
+            ?: throw ApiException(response.code, "获取文件信息失败：文件不存在或已无访问权限")
+        return FileItem.fromRemote(remote)
     }
 
     override suspend fun createFolder(parentId: Long, name: String) {
@@ -89,44 +100,38 @@ class FileRepositoryImpl @Inject constructor(
     }
 
     override suspend fun resolveDownloadUrl(fileItem: FileItem): String {
-        if (fileItem.isFolder) {
-            val batchResp = api.batchDownloadInfo(
-                BatchDownloadRequest(fileIdList = listOf(FileIdLower(fileItem.fileId)))
-            )
-            val batchData = batchResp.data
-            val raw = batchData?.redirectUrl ?: batchData?.downloadUrl
-            if (raw != null) return DownloadUrlRewriter.resolve(raw, transferClient)
-            return ""
-        }
+        // 详情页可能只有 ID，执行任务时补全；S3KeyFlag 为空本身不是元数据缺失。
+        val item = if (!fileItem.isFolder && fileItem.etag.isNullOrBlank()) {
+            getFile(fileItem.fileId)
+        } else fileItem
+        if (item.isFolder) return resolveBatchDownloadUrl(item.fileId)
+        val response = transferApiCall("获取下载链接") { api.downloadInfo(DownloadInfoRequest(
+            etag = item.etag, fileId = item.fileId, s3keyFlag = item.s3KeyFlag,
+            type = 0, fileName = item.name, size = item.size
+        )) }
+        return resolveDownloadResponse(response)
+    }
 
-        // 文件：download_info，5113/5114 流量超限时不报错，继续 URL 重写
-        val resp = api.downloadInfo(
-            DownloadInfoRequest(
-                etag = fileItem.etag,
-                fileId = fileItem.fileId,
-                s3keyFlag = fileItem.s3KeyFlag,
-                type = 0,
-                fileName = fileItem.name,
-                size = fileItem.size
-            )
-        )
-        if (!resp.isSuccess &&
-            resp.code != CODE_DOWNLOAD_LIMIT_1 &&
-            resp.code != CODE_DOWNLOAD_LIMIT_2
-        ) {
-            throw ApiException(resp.code, resp.message.ifBlank { "获取下载链接失败 (${resp.code})" })
-        }
-        val data = resp.data
-        val raw = data?.redirectUrl ?: data?.downloadUrl
-        if (raw.isNullOrEmpty()) throw ApiException(resp.code, "下载链接为空")
+    override suspend fun resolveBatchDownloadUrl(fileId: Long): String {
+        val response = transferApiCall("获取批量下载链接") { api.batchDownloadInfo(BatchDownloadRequest(listOf(FileIdLower(fileId)))) }
+        return resolveDownloadResponse(response)
+    }
+
+    private suspend fun resolveDownloadResponse(response: ApiResponse<DownloadInfoData>): String {
+        if (!response.isSuccess) throw ApiException(response.code,
+            "获取下载链接失败（业务码 ${response.code}），请检查账号下载限制或稍后重试")
+        val raw = response.data?.resolvedUrl()
+            ?: throw ApiException(response.code, "获取下载链接失败：响应缺少有效的下载地址")
         return DownloadUrlRewriter.resolve(raw, transferClient)
     }
 
-    override suspend fun resolveBatchDownloadUrl(fileId: Long): String? {
-        val resp = api.batchDownloadInfo(BatchDownloadRequest(fileIdList = listOf(FileIdLower(fileId))))
-        if (!resp.isSuccess) return null
-        val raw = resp.data?.redirectUrl ?: resp.data?.downloadUrl ?: return null
-        return DownloadUrlRewriter.resolve(raw, transferClient)
+    private suspend fun <T> transferApiCall(stage: String, block: suspend () -> T): T = try {
+        block()
+    } catch (e: HttpException) {
+        throw IOException("$stage 失败（HTTP ${e.code()}），请稍后重试")
+    } catch (_: IOException) {
+        // 网络异常可能包含完整签名地址，面向界面的信息只保留阶段。
+        throw IOException("$stage 失败：网络请求失败，请检查网络后重试")
     }
 
     override suspend fun createShare(fileIds: List<Long>, password: String?, days: Int): ShareCreation {

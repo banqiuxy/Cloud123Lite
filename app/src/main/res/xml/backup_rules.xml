@@ -1,13 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?><!--
-   Sample backup rules file; uncomment and customize as necessary.
-   See https://developer.android.com/guide/topics/data/autobackup
-   for details.
-   Note: This file is ignored for devices older that API 31
-   See https://developer.android.com/about/versions/12/backup-restore
+  Android 11 及以下的自动备份规则（Android 12+ 走 data_extraction_rules.xml）。
+
+  排除 cloud123_secure.xml 是必须的：该文件由 EncryptedSharedPreferences 加密，
+  内容加密密钥（MasterKey）存放在 Android Keystore，不随备份迁移。
+  一旦备份被还原到新设备，文件还在但密钥不存在，解密必然失败，
+  SessionManager 在构造时读取会话就会抛异常，表现为“启动即崩”。
 -->
 <full-backup-content>
-  <!--
-   <include domain="sharedpref" path="."/>
-   <exclude domain="sharedpref" path="device.xml"/>
--->
+  <exclude domain="sharedpref" path="cloud123_secure.xml" />
 </full-backup-content>

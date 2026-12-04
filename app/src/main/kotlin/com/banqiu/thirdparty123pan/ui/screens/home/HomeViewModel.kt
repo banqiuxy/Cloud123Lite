@@ -1,5 +1,7 @@
 package com.banqiu.thirdparty123pan.ui.screens.home
 
+import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.banqiu.thirdparty123pan.domain.model.FileItem
@@ -8,11 +10,18 @@ import com.banqiu.thirdparty123pan.domain.repository.FileOrderBy
 import com.banqiu.thirdparty123pan.domain.repository.FileOrderDirection
 import com.banqiu.thirdparty123pan.domain.repository.FileRepository
 import com.banqiu.thirdparty123pan.domain.repository.TransferRepository
+import com.banqiu.thirdparty123pan.util.UploadCache
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 enum class FileFilter { ALL, IMAGE, VIDEO, DOC, AUDIO }
@@ -38,11 +47,15 @@ data class HomeUiState(
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     private val fileRepository: FileRepository,
-    private val transferRepository: TransferRepository
+    private val transferRepository: TransferRepository,
+    @ApplicationContext private val context: Context
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(HomeUiState())
     val uiState: StateFlow<HomeUiState> = _uiState
+
+    private val _downloadMessages = Channel<String>(Channel.UNLIMITED)
+    val downloadMessages = _downloadMessages.receiveAsFlow()
 
     private val pageSize = 100
 
@@ -345,28 +358,43 @@ class HomeViewModel @Inject constructor(
 
     fun download(item: FileItem) {
         viewModelScope.launch {
-            // 列表中已有元数据时直接入队；详情页/搜索页可能丢失 Etag/S3KeyFlag，先回查父目录。
-            val resolved = if (!item.etag.isNullOrBlank() && !item.s3KeyFlag.isNullOrBlank()) {
-                item
-            } else {
-                runCatching {
-                    fileRepository.listFiles(parentId = item.parentId, page = 1, limit = 200)
-                        .firstOrNull { it.fileId == item.fileId }
-                }.getOrNull() ?: item
+            try {
+                require(!item.isFolder) { "暂不支持文件夹下载，请进入文件夹后选择文件下载" }
+                // 先保存任务，详情页缺少的元数据由下载引擎执行时补全，失败也能查看和重试。
+                transferRepository.addDownload(item)
+                _downloadMessages.send("已加入下载队列：${item.name}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _downloadMessages.send("下载入队失败（${item.name}）：${e.message ?: "未知错误"}")
             }
-
-            if (resolved.etag.isNullOrBlank() || resolved.s3KeyFlag.isNullOrBlank()) {
-                _uiState.update {
-                    it.copy(error = "无法获取文件下载元数据（Etag/S3KeyFlag），请返回文件列表后重试")
-                }
-                return@launch
-            }
-            transferRepository.addDownload(resolved)
         }
     }
 
-    fun upload(localPath: String, name: String) {
-        transferRepository.addUpload(localPath, _uiState.value.currentParentId, name)
+    /**
+     * 由 content:// 入队上传。
+     *
+     * 复制必须离开主线程：选一个大文件时旧实现在 ActivityResult 回调里同步 copyTo，
+     * 主线程被占满会直接 ANR。这里放到 IO 线程，并用 busyMessage 给出可见反馈。
+     * 复制失败会明确报错，不会把不存在的缓存路径塞进任务队列。
+     */
+    fun uploadFromUri(uri: Uri) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(busyMessage = "正在读取所选文件…", error = null) }
+            try {
+                val name = withContext(Dispatchers.IO) { UploadCache.displayName(context, uri) }
+                val cached = withContext(Dispatchers.IO) { UploadCache.import(context, uri) }
+                _uiState.update { it.copy(busyMessage = null) }
+                transferRepository.addUpload(cached.absolutePath, _uiState.value.currentParentId, name)
+            } catch (e: CancellationException) {
+                _uiState.update { it.copy(busyMessage = null) }
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(busyMessage = null, error = e.message ?: "读取所选文件失败")
+                }
+            }
+        }
     }
 
     fun clearError() {

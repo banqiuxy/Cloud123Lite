@@ -23,6 +23,20 @@ data class RemoteFileInfo(
     @SerialName("CreateTime") val createTime: String? = null
 )
 
+// 直接按 ID 获取元数据，避免详情页只回查父目录第一页时遗漏文件。
+@Serializable
+data class FileInfoRequest(
+    @SerialName("fileIdList") val fileIdList: List<FileIdLower>
+)
+
+@Serializable
+data class FileInfoData(
+    @SerialName("infoList") val infoList: List<RemoteFileInfo> = emptyList(),
+    @SerialName("InfoList") val upperInfoList: List<RemoteFileInfo> = emptyList()
+) {
+    val files: List<RemoteFileInfo> get() = infoList.ifEmpty { upperInfoList }
+}
+
 // ---------- 删除/恢复（回收站） ----------
 @Serializable
 data class TrashRequest(
