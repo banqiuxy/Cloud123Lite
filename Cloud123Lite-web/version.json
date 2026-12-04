@@ -1,8 +1,8 @@
 {
   "name": "Cloud123Lite",
-  "version": "2.0",
-  "versionCode": 20,
-  "downloadUrl": "https://github.com/banqiuxy/Cloud123Lite/releases/download/v2.0/Cloud123Lite_v2.0.APK",
+  "version": "2.1",
+  "versionCode": 21,
+  "downloadUrl": "https://github.com/banqiuxy/Cloud123Lite/releases/download/v2.1/Cloud123Lite_v2.1.APK",
   "sourceUrl": "https://github.com/banqiuxy/Cloud123Lite",
   "minAndroid": "Android 10.0+"
 }
